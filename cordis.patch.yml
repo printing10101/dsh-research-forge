@@ -1,0 +1,5 @@
+# dsh-research-forge bundle patch：将科研锻造台插件挂载到 DSH profile。
+# 仅运行在宿主侧，自动注册科研工具、系统提示词与 agent/turn-stopping 持久化目标守卫。
+- insert:
+    - id: dsh-research-forge
+      name: 'dsh-research-forge'
