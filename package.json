@@ -40,8 +40,8 @@
   "scripts": {
     "lint": "eslint .",
     "check:syntax": "node scripts/check-syntax.mjs",
-    "test": "node --test test/*.test.mjs",
-    "test:coverage": "node --experimental-test-coverage --test test/*.test.mjs"
+    "test": "node --test",
+    "test:coverage": "node --experimental-test-coverage --test"
   },
   "keywords": [
     "dsh",
