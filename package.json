@@ -6,7 +6,9 @@
   "type": "module",
   "main": "lib/index.js",
   "exports": {
-    ".": "./lib/index.js"
+    ".": "./lib/index.js",
+    "./core": "./lib/core/index.js",
+    "./package.json": "./package.json"
   },
   "repository": {
     "type": "git",
@@ -19,7 +21,8 @@
   "files": [
     "lib",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "dsh": {
     "bundle": {
@@ -27,15 +30,18 @@
     }
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2",
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2"
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2",
+    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2"
   },
   "engines": {
     "node": ">=20",
     "dsh": ">=0.2.1-rc.2 <0.3.0-0"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "lint": "eslint .",
+    "check:syntax": "node scripts/check-syntax.mjs",
+    "test": "node --test",
+    "test:coverage": "node --experimental-test-coverage --test"
   },
   "keywords": [
     "dsh",
@@ -47,5 +53,10 @@
     "ndt",
     "vibration",
     "digital-life"
-  ]
+  ],
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.4",
+    "globals": "^16.5.0"
+  }
 }
