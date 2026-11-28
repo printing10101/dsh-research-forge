@@ -330,10 +330,9 @@ test('turn-stopping logger 不输出 steer 异常中的完整用户目录', asyn
   let turnStopping;
   apply({
     tools: { register() {} },
-    systemPrompt: { section() {} },
+    systemPrompt: { section() {}, context() {} },
     on(event, handler) {
-      assert.equal(event, 'agent/turn-stopping');
-      turnStopping = handler;
+      if (event === 'agent/turn-stopping') turnStopping = handler;
     },
     logger: { warn(message) { warnings.push(message); } },
   });

@@ -246,6 +246,21 @@ test('resolveGlobalDataDir 不把默认路径或旧路径的文件当作数据�
   );
 });
 
+test('resolveVaultFilePath 容忍目标在 lstat 与 realpath 之间消失', (t) => {
+  const vaultDir = path.join(tempRoot, 'vault');
+  const targetPath = path.join(vaultDir, 'transient.lock');
+  fs.mkdirSync(targetPath, { recursive: true });
+  const originalRealpath = fs.realpathSync;
+  t.mock.method(fs, 'realpathSync', (candidate, ...args) => {
+    if (path.resolve(String(candidate)) === targetPath) {
+      throw Object.assign(new Error('target disappeared'), { code: 'ENOENT' });
+    }
+    return originalRealpath(candidate, ...args);
+  });
+
+  assert.equal(storage.resolveVaultFilePath(vaultDir, 'transient.lock'), targetPath);
+});
+
 test('resolveVaultDir 确认 cwd 是目录，权限错误不静默回退', (t) => {
   const cwd = path.join(tempRoot, 'cwd-file');
   fs.writeFileSync(cwd, 'not a directory', 'utf8');
@@ -593,6 +608,38 @@ test('模拟崩溃遗留的锁在超时后确认进程死亡并自动回收', ()
   storage.withFileLock(lockPath, () => { ran = true; }, { timeoutMs: 30, retryMs: 5 });
   assert.equal(ran, true);
   assert.equal(fs.existsSync(lockPath), false);
+});
+
+test('active-goals 索引等待锁 30 秒，短临界区仍等待 5 秒', (t) => {
+  const activeLockPath = path.join(storage.resolveGlobalDataDir(), 'active-goals.json.lock');
+  const shortLockPath = path.join(tempRoot, 'short.lock');
+  const liveOwner = { pid: process.pid, hostname: os.hostname(), token: 'live-owner' };
+  writeLockOwner(activeLockPath, liveOwner);
+  writeLockOwner(shortLockPath, liveOwner);
+
+  let virtualElapsedMs = 0;
+  t.mock.method(Date, 'now', () => virtualElapsedMs);
+  t.mock.method(Atomics, 'wait', (_array, _index, _value, timeoutMs) => {
+    virtualElapsedMs += timeoutMs;
+    return 'timed-out';
+  });
+
+  for (const operation of [
+    () => storage.setActiveGoalIndex({ sessionId: 'session', goalId: 'goal' }),
+    () => storage.clearActiveGoalIndex({ sessionId: 'session' }),
+  ]) {
+    virtualElapsedMs = 0;
+    assertStorageError(operation, 'LOCK_TIMEOUT', 'active-goals.json.lock');
+    assert.equal(virtualElapsedMs, 30000, 'active-goals RMW 应使用独立的 30 秒锁等待预算');
+  }
+
+  virtualElapsedMs = 0;
+  assertStorageError(
+    () => storage.withFileLock(shortLockPath, () => assert.fail('locked callback must not run')),
+    'LOCK_TIMEOUT',
+    'short.lock',
+  );
+  assert.equal(virtualElapsedMs, 5000, '普通短临界区必须保留 5 秒默认锁等待预算');
 });
 
 test('并发子进程更新 active-goals 不丢数据', { timeout: 20000 }, async () => {

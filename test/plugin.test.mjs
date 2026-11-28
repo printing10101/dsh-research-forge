@@ -18,6 +18,7 @@ import { buildAuditCard, renderAuditMarkdown } from '../lib/core/audit-engine.js
 import { runStructuralAnalogy } from '../lib/core/analogy-engine.js';
 import * as storage from '../lib/core/storage.js';
 import { clearActiveGoalIndex, listRecords, loadRecord, resolveVaultDir } from '../lib/core/storage.js';
+import { initProject } from '../lib/core/project-store.js';
 import { createAuditPaperTool } from '../lib/tools/audit-paper.js';
 import { createGoalStartTool } from '../lib/tools/goal-start.js';
 import { createGoalReviewTool } from '../lib/tools/goal-review.js';
@@ -77,10 +78,9 @@ test('自动续跑守卫应保存续跑状态并 steer，不得因缺少渲染�
   const steeredMessages = [];
   const ctx = {
     tools: { register() {} },
-    systemPrompt: { section() {} },
+    systemPrompt: { section() {}, context() {} },
     on(event, handler) {
-      assert.equal(event, 'agent/turn-stopping');
-      turnStopping = handler;
+      if (event === 'agent/turn-stopping') turnStopping = handler;
     },
     logger: { warn(message) { warnings.push(message); } },
   };
@@ -100,6 +100,38 @@ test('自动续跑守卫应保存续跑状态并 steer，不得因缺少渲染�
   } finally {
     clearActiveGoalIndex({ sessionId, cwd });
     fs.rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('turn-stopping 在项目 B 不续跑 session 索引指向的项目 A 目标', async () => {
+  const cwdA = makeTempWorkspace();
+  const cwdB = makeTempWorkspace();
+  const sessionId = 'cross-project-turn-session';
+  let turnStopping;
+  const steered = [];
+  const ctx = {
+    tools: { register() {} },
+    systemPrompt: { section() {}, context() {} },
+    on(event, handler) { if (event === 'agent/turn-stopping') turnStopping = handler; },
+    logger: { warn() {} },
+  };
+  try {
+    initProject(cwdA, { title: '项目 A', objective: '目标属于 A' });
+    const goalA = createPersistentGoal({ cwd: cwdA, sessionId, title: 'A 的未完成目标', objective: '不得跨项目续跑' });
+    initProject(cwdB, { title: '项目 B', objective: '没有活跃目标' });
+    apply(ctx);
+
+    await turnStopping({ agent: {
+      session: { header: { cwd: cwdB, id: sessionId } },
+      steer(message) { steered.push(message); },
+    }, signal: { aborted: false } });
+
+    assert.equal(steered.length, 0);
+    assert.equal(loadRecord(goalA.vaultDir, 'goals', goalA.id).steerCount, 0);
+  } finally {
+    clearActiveGoalIndex({ sessionId, cwd: cwdA });
+    fs.rmSync(cwdA, { recursive: true, force: true });
+    fs.rmSync(cwdB, { recursive: true, force: true });
   }
 });
 

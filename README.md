@@ -1,6 +1,6 @@
 # dsh-research-forge
 
-面向**机械震颤、无损检测 AI、数字生命**及跨学科科研工作流的 **DeepSeek Harness (DSH)** 原生宿主插件，提供 9 个科研工具、系统提示词规范及持久化目标自动续跑守卫。
+面向**机械震颤、无损检测 AI、数字生命**及跨学科科研工作流的 **DeepSeek Harness (DSH)** 原生宿主插件，提供 15 个科研工具、系统提示词规范及持久化目标自动续跑守卫。
 
 ## 安装
 
@@ -30,7 +30,7 @@ npm install dsh-research-forge
    - `research_lab_query`：跨实验、失败库、论文审计、假设与类比记录检索。
    - `research_hypothesis_upsert`：追踪假设演化状态（`proposed` → `testing` → `supported` / `refuted` / `pivoted`）。
 
-### 9 个工具清单
+### 15 个工具清单
 
 | 工具 | 用途 |
 | --- | --- |
@@ -43,6 +43,57 @@ npm install dsh-research-forge
 | `research_lab_log` | 记录实验、阴性结果、Git 与产物溯源 |
 | `research_lab_query` | 检索项目库与可选全局库 |
 | `research_hypothesis_upsert` | 维护假设演化与关联记录 |
+| `research_project_init` | 初始化项目、全局登记并返回总览 |
+| `research_project_list` | 列出全局项目与最近打开时间 |
+| `research_project_open` | 打开全局项目并绑定当前目录 |
+| `research_project_status` | 查看项目总览或精简 briefing |
+| `research_project_next` | 列出、选择或完成下一步行动卡 |
+| `research_project_resume` | “继续项目”时恢复 briefing 与 top 3 行动卡 |
+
+## 项目级持久化工作流
+
+1. **初始化（init）**：用 `research_project_init` 在当前目录创建项目，传入 `title`、`objective`，可选 `tags` 与 `milestones`。项目保存 `project.json` / `PROJECT.md` 并登记全局索引，同时生成首批确定性行动卡。
+2. **打开（open）**：在另一目录用 `research_project_list` 找到项目，再用 `research_project_open` 写入仅含 `projectId` 的本地引用。若当前目录已有不同 ID 的本地 `project.json`，打开操作直接返回 `PROJECT_ALREADY_EXISTS`，不写 `project-ref`；同 ID 时只更新全局 `lastOpenedAt` 并返回本地项目。进入目录后工具会自动识别该项目；原有 9 个科研工具随即将项目真实 vault 作为读写位置。
+3. **查看（status）**：用 `research_project_status` 读取真实记录汇总。默认 `view="overview"` 展示目标、实验、审计、预算、阻塞、时间线与下一步；`view="briefing"` 返回适合恢复会话的精简简报。
+4. **继续（resume）**：用户说“继续项目”“接着做”时，优先调用 `research_project_resume`。它同步真实科研记录，返回精简 briefing 与最多 3 张行动卡；先展示原因、第一步、预期产出与风险，获得用户确认后再执行。
+5. **推进（next）**：用 `research_project_next(action="select", actionId=...)` 标记已选行动，完成后用 `action="complete"`。`action="list"` 会刷新确定性规则生成的 nextActions，默认只展示 `pending` / `selected` 行动，不展示已终态卡；`complete` 仍返回刚完成的那张卡。工具不会自动执行研究动作。
+6. **自动同步**：创建目标、盲评、目标状态变更、论文审计、跨学科类比、实验记录与假设更新成功后，自动追加项目时间线并同步 nextActions；`research_goal_usage` 只刷新预算相关行动，不写时间线，避免用量记录造成噪声。科研记录一旦写入成功，项目同步失败不会反转工具结果，而是在返回内容末尾追加“项目同步警告：...”。
+7. **无项目回退**：没有关联项目时，`syncProject` 安全返回空结果，原有工具继续使用当前目录 vault；项目工具的只读操作返回可读提示，不会隐式创建项目。
+
+项目与目标边界：
+
+- 目标自动查找与 turn-stopping 守卫只在 `resolveProjectVaultDir(cwd)` 对应 vault 内查找 `status === "active"` 目标；session 索引指向其他 vault 时忽略，绝不回退到其他项目。显式 `goalId` 也只从当前项目 vault 读取并校验 session。
+- `completed`、`paused` 及其他非 active 目标不会作为活跃目标；原 `activeGoalId` 失效时可回退到当前 vault 的其他 active 目标，没有活跃目标时同步会清除该字段并生成 `create-goal`。
+- `fix-review` / `re-review` 的稳定 ID 包含目标 ID、最新评审轮次与交付物 SHA256（或 `unverified`）。失败盲评完成后仍保留 pending 的 `re-review`，新一轮评审会生成新行动 ID；评审通过但交付物 STALE/unverified 时同样要求重新盲评。
+- `updateProject(cwdOrProject, mutator, { event })` 在项目锁内重读最新项目、应用修改并只保存一次；`syncProject` 也在该锁内基于最新 project 重新调用 `collectProjectSnapshot(cwd, currentProject)` 与 `generateNextActions`，再合并 `nextActions`、`activeGoalId`、`currentFocus`、`blockers`，event 同锁追加。锁外旧快照不会覆盖并发写入的目标、焦点或阻塞。
+- 行动卡保留上限为 `MAX_TERMINAL_ACTIONS = 20`：`selected` / `done` / `dismissed` 合计最多保留最近 20 张，超出时淘汰最旧 terminal 卡；当前 `pending` 行动不占 terminal 名额并全部保留。`PROJECT.md` 与 overview 因此最多展示 20 张 terminal 卡，`research_project_next(action="list")` 默认只展示 `pending` / `selected`。
+
+项目初始化边界：`title` ≤ 200、`objective` ≤ 5000、`tags` ≤ 50 项且每项 ≤ 100、`milestones` ≤ 100 项。`view` 仅允许 `overview` / `briefing`，`action` 仅允许 `list` / `select` / `complete`；`select` / `complete` 必须提供合法记录 ID 形式的 `actionId`。
+
+## 宿主生命周期与动态上下文
+
+插件在 DSH 宿主边界安装三类项目体验能力，核心存储与推导逻辑仍为宿主无关模块：
+
+- **动态 `systemPrompt.context`**：注册 `research-forge:project`（order 130）。每次模型请求组装上下文时，根据当前 agent 的 `cwd` 读取项目快照，并自动注入最长 1800 字符的项目简报；没有项目或读取失败时返回空字符串，不阻断原有对话。
+- **`agent/created(source="resume")`**：仅在恢复会话且存在项目时，先同步真实 vault，再向该 agent 注入一次“恢复简报 + 等待行动卡确认”指令。注入状态按 agent 实例用 `WeakSet` 去重；`startup`、无项目或注入失败不会反复打扰宿主。
+- **`agent/pre-step`**：宿主决定进入下一步后，只检查最新用户消息是否整体匹配明确短指令“继续 / 继续项目 / 接着做 / 接着项目 / 恢复项目 / resume / continue”（允许首尾空白和尾随标点）。“继续解释公式”“continue reading”等长句不会触发，历史消息也不会重复触发。若当前目录存在项目，则同步项目并追加一条行动卡确认指令，同时保留宿主 decision 的其他字段；插件只追加建议，不直接修改文件或启动长任务。宿主 `next()` 抛出的异常仍向上传播。
+
+## 项目数据模型与目录绑定
+
+- **`project.json`**：结构化项目记录，包含 `id`、`title`、`objective`、`status`、`currentFocus`、`activeGoalId`、`tags`、`milestones`、`blockers`、`nextActions`、`timeline`、时间戳、`schemaVersion` 与绝对 `vaultDir`。
+- **`PROJECT.md`**：由同一份项目数据生成的人类可读总览，展示目标、焦点、活跃目标、里程碑、阻塞、下一步行动卡与最近时间线；JSON 与 Markdown 通过原子写入和回滚保持同步。
+- **目录绑定**：项目所在目录直接读取 `.research-forge/project.json`；其他目录通过 `.research-forge/project-ref.json` 绑定，该文件只允许一个 `projectId` 字段，拒绝任意 `vaultDir` 路径注入。
+- **全局注册表**：`projects.json` 保存在 `DSH_RESEARCH_FORGE_DATA` 指向的全局数据目录（默认 `~/.dsh-research-forge/data/`），记录项目 ID、vault 路径、标题与 `lastOpenedAt`，用于跨目录 `list/open`。
+- **旧工具兼容**：目标、盲评、实验、审计、类比、假设与查询工具统一通过 `resolveProjectVaultDir(cwd)` 选择存储位置；有项目时写项目真实 vault，无项目时保持原工作目录 vault 行为。
+
+## “建议 + 一键执行”边界
+
+`nextActions` 是基于真实目标、评审、实验、阻塞与预算的**确定性建议**，不是自动研究执行器。`research_project_next` 的 `list/select/complete` 只刷新、选择或完成行动状态；插件不会因为生成行动卡而自动修改用户文件、运行实验、调用外部服务或启动长任务。需要执行时，应先向用户展示第一步、预期产出与风险，获得明确确认后再由智能体调用相应工具。
+
+## 当前限制
+
+- **宿主验收范围**：当前项目体验通过 mock DSH 宿主边界完成端到端验收，覆盖工具注册、动态上下文、恢复注入与 pre-step 指令；真实 DSH UI 的上下文呈现、恢复入口和交互样式尚未验证。
+- **读取规模**：项目快照当前同步读取 `goals`、`experiments`、`audits`、`hypotheses`、`analogies` 五个集合的全部 JSON 记录后再排序、筛选与截断。记录量极大时需要后续引入索引、缓存或分页读取，避免每次上下文组装都全量扫描。
 
 ## 实验记录与产物溯源字段
 
@@ -99,6 +150,12 @@ critical 发现若没有对应证据，会自动降级为 `high`，并在 `messa
 | `research_lab_query` | `query` ≤ 1000；`limit` 为 1-50 的整数；`collection` / `domain` / `outcome` 为枚举 |
 | `research_hypothesis_upsert` | `title` ≤ 1000；`evidenceNote` ≤ 5000；`status` / `domain` 为枚举；`linkedAuditIds` / `linkedExperimentIds` 各 ≤ 100 项且每项必须是合法记录 ID |
 | `research_goal_usage` | `note` ≤ 1000 |
+| `research_project_init` | `title` ≤ 200；`objective` ≤ 5000；`tags` ≤ 50 项且每项 ≤ 100；`milestones` ≤ 100 项 |
+| `research_project_list` | `limit` 为 1-100 的整数 |
+| `research_project_open` | `projectId` 必须是 1-128 位字母、数字、下划线或连字符 |
+| `research_project_status` | `view` 为 overview/briefing |
+| `research_project_next` | `action` 为 list/select/complete；select/complete 的 `actionId` 必须是合法记录 ID |
+| `research_project_resume` | 不接受额外参数 |
 
 通用研究领域枚举为 `mechanical-vibration` / `ndt-ai` / `digital-life` / `engineering-ai` / `interdisciplinary` / `other`；实验 `outcome` 为 `success` / `negative` / `inconclusive` / `emergent`。记录 ID 仅允许 1-128 个字母、数字、下划线或连字符。存储、产物、目标错误及插件 logger 输出会统一将用户主目录路径脱敏为 `~`，避免在错误消息中重复泄露完整路径。
 
@@ -120,17 +177,18 @@ critical 发现若没有对应证据，会自动降级为 `high`，并在 `messa
 
 ## 宿主无关 core
 
-`dsh-research-forge/core` 只导出存储、目标引擎、审计、类比、产物溯源、Git 探测、校验与错误处理等宿主无关能力，不导入任何 `@deepseek-ai/dsh-*` 包，可在普通 Node.js 脚本或测试中独立使用：
+`dsh-research-forge/core` 只导出存储、项目存储与项目引擎、目标引擎、审计、类比、产物溯源、Git 探测、校验与错误处理等宿主无关能力，不导入任何 `@deepseek-ai/dsh-*` 包，可在普通 Node.js 脚本或测试中独立使用：
 
 ```js
 import * as core from 'dsh-research-forge/core';
 
 const dataDir = core.storage.resolveGlobalDataDir();
 const goalEngine = core['goal-engine'];
+const projectEngine = core['project-engine'];
 const { assertText } = core.validation;
 
 assertText('论文初稿', 'title', { max: 200 });
-console.log(dataDir, typeof goalEngine.checkGoalBudget);
+console.log(dataDir, typeof goalEngine.checkGoalBudget, typeof projectEngine.collectProjectSnapshot);
 ```
 
 根入口 `dsh-research-forge` 仍导出 DSH 插件契约 `name`、`inject` 和 `apply`。
@@ -141,6 +199,7 @@ console.log(dataDir, typeof goalEngine.checkGoalBudget);
 - **全局库**：设置 `DSH_RESEARCH_FORGE_DATA` 可覆盖全局数据目录；未设置时使用用户目录下的 `~/.dsh-research-forge/data/`（Windows 为 `%USERPROFILE%\.dsh-research-forge\data\`）。环境变量在调用时读取，修改后对新操作生效。
 - **旧目录条件回退**：仅在 Windows 上，当默认全局目录不存在且旧目录 `E:\dsh-research-forge\data` 确实是目录时，才回退到旧目录，用于读取历史数据；默认目录已存在或旧路径是文件时不会回退。
 - **活跃目标索引**：`active-goals.json` 保存在上述全局库中，支持跨会话与重启恢复。旧 `GLOBAL_DATA_DIR` 导出仅作兼容，新代码应使用 `resolveGlobalDataDir()`。
+- **项目注册表与绑定**：全局 `projects.json` 记录可跨目录打开的项目；项目目录直接使用 `.research-forge/project.json`，其他目录仅通过 `.research-forge/project-ref.json` 的 `projectId` 引用已注册项目。
 - **会话隔离**：review/usage/status 的变更动作在显式 `goalId` 和自动查找时都要求 `goal.sessionId` 与当前会话一致；提供 `sessionId` 时不会回退到共享 cwd。core 在 per-goal 锁内重载最新记录后再次复验会话，旧目标 `sessionId` 为空时由第一个成功变更在锁内绑定，并发会话不能重复绑定。
 - **链接防护**：vault 根、collection 目录和单条记录文件都不允许是 symlink/junction/reparse point；listRecords 同样逐文件校验。
 - **`research_lab_query` 范围**：默认只查当前项目库；只有显式传入 `includeGlobal: true` 时，才额外扫描全局库。没有有效项目工作目录时，项目库回退为全局库。

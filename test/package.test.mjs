@@ -32,7 +32,7 @@ test('core subpath imports without loading any DSH package', () => {
       pathToFileURL(loaderPath).href,
       '--input-type=module',
       '--eval',
-      "const core = await import('dsh-research-forge/core'); console.log(JSON.stringify(Object.keys(core).sort()));",
+      "const core = await import('dsh-research-forge/core'); console.log(JSON.stringify({ keys: Object.keys(core).sort(), projectEngine: typeof core['project-engine']?.collectProjectSnapshot }));",
     ], {
       cwd: packageRoot,
       encoding: 'utf8',
@@ -40,7 +40,8 @@ test('core subpath imports without loading any DSH package', () => {
     });
 
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    assert.deepEqual(JSON.parse(result.stdout.trim()), [
+    const imported = JSON.parse(result.stdout.trim());
+    assert.deepEqual(imported.keys, [
       'analogy-engine',
       'audit-engine',
       'errors',
@@ -48,10 +49,13 @@ test('core subpath imports without loading any DSH package', () => {
       'goal-engine',
       'goal-errors',
       'input-validation',
+      'project-engine',
+      'project-store',
       'provenance',
       'storage',
       'validation',
     ]);
+    assert.equal(imported.projectEngine, 'function');
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -61,6 +65,29 @@ test('root entry keeps the DSH plugin contract', () => {
   assert.equal(plugin.name, 'research-forge');
   assert.deepEqual(plugin.inject, ['tools', 'systemPrompt']);
   assert.equal(typeof plugin.apply, 'function');
+});
+
+test('plugin registers all 15 tools and project workflow guidance', () => {
+  const tools = [];
+  let section;
+  plugin.apply({
+    tools: { register: (tool) => tools.push(tool) },
+    systemPrompt: { section: (value) => { section = value; }, context() {} },
+    on: () => {},
+  });
+  assert.equal(tools.length, 15);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), [
+    'research_audit_paper', 'research_cross_analogy', 'research_goal_review',
+    'research_goal_start', 'research_goal_status', 'research_goal_usage',
+    'research_hypothesis_upsert', 'research_lab_log', 'research_lab_query',
+    'research_project_init', 'research_project_list', 'research_project_next',
+    'research_project_open', 'research_project_resume', 'research_project_status',
+  ].sort());
+  assert.equal(new Set(tools.map((tool) => tool.name)).size, 15);
+  assert.match(section.text, /research_project_resume/);
+  assert.match(section.text, /继续|接着做/);
+  assert.match(section.text, /行动卡/);
+  assert.match(section.text, /自动同步/);
 });
 
 test('every package export points to an existing file', () => {

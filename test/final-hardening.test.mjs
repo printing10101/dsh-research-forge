@@ -569,8 +569,8 @@ test('turn-stopping 完成条件先于预算检查', async () => {
   g.steerCount = 1;
   storage.saveRecord(g.vaultDir, 'goals', g);
   let stop; const warnings = [];
-  apply({ tools: { register() {} }, systemPrompt: { section() {} },
-    on(event, handler) { stop = handler; }, logger: { warn(message) { warnings.push(message); } } });
+  apply({ tools: { register() {} }, systemPrompt: { section() {}, context() {} },
+    on(event, handler) { if (event === 'agent/turn-stopping') stop = handler; }, logger: { warn(message) { warnings.push(message); } } });
   await stop({ agent: { session: { header: { cwd, id: 'owner' } } }, signal: {} });
   assert.equal(storage.loadRecord(g.vaultDir, 'goals', g.id).status, 'active');
   assert.deepEqual(warnings, []);
