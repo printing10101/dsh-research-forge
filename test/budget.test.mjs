@@ -611,7 +611,7 @@ test('恢复 active 时清除 pauseReason 并持久化', () => {
   }
 });
 
-test('注册第 15 个工具，系统提示词与续跑提示说明预算剩余和失败熔断', async () => {
+test('注册第 16 个工具，系统提示词与续跑提示说明预算剩余和失败熔断', async () => {
   const cwd = makeWorkspace();
   const sessionId = 'registration-and-prompts';
   try {
@@ -629,7 +629,7 @@ test('注册第 15 个工具，系统提示词与续跑提示说明预算剩余�
       systemPrompt: { section(section) { guidance = section.text; }, context() {} },
       on() {},
     });
-    assert.equal(tools.length, 15);
+    assert.equal(tools.length, 16);
     assert.equal(tools.filter((tool) => tool.name === 'research_goal_usage').length, 1);
     assert.match(guidance, /预算/);
     assert.match(guidance, /熔断/);

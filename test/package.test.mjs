@@ -67,7 +67,7 @@ test('root entry keeps the DSH plugin contract', () => {
   assert.equal(typeof plugin.apply, 'function');
 });
 
-test('plugin registers all 15 tools and project workflow guidance', () => {
+test('plugin registers all 16 tools and project workflow guidance', () => {
   const tools = [];
   let section;
   plugin.apply({
@@ -75,16 +75,17 @@ test('plugin registers all 15 tools and project workflow guidance', () => {
     systemPrompt: { section: (value) => { section = value; }, context() {} },
     on: () => {},
   });
-  assert.equal(tools.length, 15);
+  assert.equal(tools.length, 16);
   assert.deepEqual(tools.map((tool) => tool.name).sort(), [
     'research_audit_paper', 'research_cross_analogy', 'research_goal_review',
     'research_goal_start', 'research_goal_status', 'research_goal_usage',
-    'research_hypothesis_upsert', 'research_lab_log', 'research_lab_query',
+    'research_hypothesis_upsert', 'research_lab_log', 'research_lab_query', 'research_leakage_scan',
     'research_project_init', 'research_project_list', 'research_project_next',
     'research_project_open', 'research_project_resume', 'research_project_status',
   ].sort());
-  assert.equal(new Set(tools.map((tool) => tool.name)).size, 15);
+  assert.equal(new Set(tools.map((tool) => tool.name)).size, 16);
   assert.match(section.text, /research_project_resume/);
+  assert.match(section.text, /research_leakage_scan/);
   assert.match(section.text, /继续|接着做/);
   assert.match(section.text, /行动卡/);
   assert.match(section.text, /自动同步/);
