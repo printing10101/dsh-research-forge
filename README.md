@@ -4,13 +4,24 @@
 
 ## 安装
 
-需要 Node.js 20 或更高版本，以及与 `engines.dsh` 兼容的 DSH 宿主：
+需要 Node.js 20 或更高版本，以及与 `engines.dsh` 兼容的 DSH 宿主（`>=0.2.1-rc.2 <0.3.0-0`）。
 
-```bash
-npm install dsh-research-forge
+**安装（GitHub 直装，未发布到 npm）**：在 DSH「插件」页面选择从 GitHub 安装，填入
+
+```
+github:printing10101/dsh-research-forge
 ```
 
-在 DSH profile 中启用插件的 bundle patch（`cordis.patch.yml`）后，宿主会加载根入口 `dsh-research-forge`，自动注册工具、系统提示词和 `agent/turn-stopping` 守卫。
+或在 DSH profile 目录下执行同一条命令 `dsh plugin install github:printing10101/dsh-research-forge`。
+
+从源码开发：
+
+```bash
+git clone https://github.com/printing10101/dsh-research-forge.git
+cd dsh-research-forge && npm ci && npm test
+```
+
+安装后在 DSH profile 中启用插件的 bundle patch（`cordis.patch.yml`），宿主会加载根入口 `dsh-research-forge`，自动注册工具、系统提示词和 `agent/turn-stopping` 守卫。
 
 ## 核心能力
 
