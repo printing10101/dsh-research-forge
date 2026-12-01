@@ -70,7 +70,7 @@ test('持久化项目端到端：宿主生命周期、目标、盲评、实验�
   const cwd = workspace();
   const host = createHost();
 
-  assert.equal(host.tools.size, 15);
+  assert.equal(host.tools.size, 16);
   assert.ok(host.contexts.some((entry) => entry.name === 'research-forge:project'));
   assert.ok(host.handlers.get('agent/created')?.length);
   assert.ok(host.handlers.get('agent/pre-step')?.length);

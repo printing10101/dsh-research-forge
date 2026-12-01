@@ -1,6 +1,46 @@
 # dsh-research-forge
 
-面向**机械震颤、无损检测 AI、数字生命**及跨学科科研工作流的 **DeepSeek Harness (DSH)** 原生宿主插件，提供 15 个科研工具、系统提示词规范及持久化目标自动续跑守卫。
+面向**机械震颤、无损检测 AI、数字生命**及跨学科科研工作流的 **DeepSeek Harness (DSH)** 原生宿主插件，提供 16 个科研工具、系统提示词规范及持久化目标自动续跑守卫。
+
+## 一眼看懂：它会读你的代码，而不是听你说
+
+`research_leakage_scan` 对 Python 机器学习代码做 **AST 静态分析**，抓出让指标虚高的评估泄露。不靠模型自述，同一份代码永远得到同一份结果，每条发现都带 `file:line`、代码片段、原因与修复。
+
+对 [examples/leaky_bearing_pipeline.py](examples/leaky_bearing_pipeline.py)（一个典型的轴承诊断脚本）扫描的真实输出（节选）：
+
+```
+## 🔬 数据泄露扫描 · 2 个文件 · 🔴 存在致命泄露风险：当前测试指标不可信
+
+**问题 7 处**（critical 3 / high 2 / medium 1 / low 1） · **防护到位 3 项** · 扫描耗时 0.3s
+
+| 级别 | 规则 | 位置 | 详情 |
+|---|---|---|---|
+| 🔴 critical | `PREPROCESS_FIT_BEFORE_SPLIT` | `examples/leaky_bearing_pipeline.py:18` | StandardScaler.fit_transform(...) 作用于 X，在第 18 行；划分在第 22 行 |
+| 🔴 critical | `WINDOW_SPLIT_WITHOUT_GROUPS` | `examples/leaky_bearing_pipeline.py:22` | 滑窗后随机划分，相邻窗口跨训练/测试集 |
+| 🔴 critical | `OVERLAPPING_WINDOWS_RANDOM_SPLIT` | `examples/leaky_bearing_pipeline.py:22` | window=1024, stride=512，相邻窗口重叠 50% |
+| 🟠 high | `GROUP_KEY_PRESENT_BUT_UNGROUPED_SPLIT` | `examples/leaky_bearing_pipeline.py:22` | 疑似分组标识：bearing_id |
+| 🟠 high | `TEST_SET_RESPLIT_OR_ALIAS` | `examples/leaky_bearing_pipeline.py:30` | X_val = X_test |
+| 🟡 medium | `TUNING_ON_TEST` | `examples/leaky_bearing_pipeline.py:27` | 循环第 25–28 行内对测试集评估 1 次 |
+| 🔵 low | `NO_RANDOM_STATE` | `examples/leaky_bearing_pipeline.py:22` | 划分未固定 random_state，结果不可复现 |
+
+**2. 🔴 `WINDOW_SPLIT_WITHOUT_GROUPS`** · `examples/leaky_bearing_pipeline.py:22`
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2)
+        ↳ L13: return np.lib.stride_tricks.sliding_window_view(signal, window)[::stride]
+- 为什么是问题：同一根信号被切成重叠或相邻窗口后，训练集与测试集会共享同一段原始波形……测试指标严重虚高。
+- 修复：按试件/文件/工况分组划分：GroupShuffleSplit 或 train_test_split(..., groups=file_ids)；划分完成后再滑窗。
+```
+
+同一次扫描里，[examples/clean_group_pipeline.py](examples/clean_group_pipeline.py)（GroupShuffleSplit + Pipeline + 非重叠窗口）零误报，并列出 3 项"防护到位"。
+
+为什么需要它：MICCAI 2026 的复现研究靠 AI 做代码审查才抓到 CV 外做特征选择、scaler 在全量数据上 fit；AI Scientist v2 的一篇论文训练/测试重叠 57%，人类审稿人读稿子没发现，作者读代码才发现。**泄露藏在代码里，不在稿子里。** 审稿助手再多，没有一个在读代码。
+
+不装 DSH 也能用：
+
+```bash
+git clone https://github.com/printing10101/dsh-research-forge.git
+cd dsh-research-forge && npm ci
+node scripts/scan-dir.mjs . examples            # 扫任意目录，输出 Markdown 报告
+```
 
 ## 安装
 
@@ -32,8 +72,9 @@ cd dsh-research-forge && npm ci && npm test
    - `research_goal_usage`：累加当前活跃目标的 token/cost 用量并返回剩余预算；仅 `active` 目标可用，用量必须为非负有限数。
    - **自动续跑守卫**：在目标达标前，只要智能体试图结束回合或中途停下问意见，插件会在 `agent/turn-stopping` 阶段自动通过 `agent.steer()` 注入下一轮修订指令，持续推进直至达标（随时支持用户在界面点击 Stop 手动中止）。
    - **预算与失败保护**：自动续跑不是无限循环。迭代、时长、token 或 cost 预算耗尽后，目标会进入 `max_iterations_reached` 或带具体原因的 `paused`；连续 `steer` 失败达到阈值也会触发熔断暂停，失败调用不会消耗续跑轮次。
-2. **工科 AI 论文防灌水与数据泄露审计**
-   - `research_audit_paper`：基于结构化枚举与布尔值执行确定性审计，强制提取物理工况、数据划分、跨工况验证、统计显著性与代码一致性；所有发现均输出 `findings` 并引用可复核证据，评分明确标为启发式。
+2. **工科 AI 论文防灌水与数据泄露审计（稿子 + 代码两层）**
+   - `research_leakage_scan`：对工作目录内的 Python 代码做 **AST 级确定性泄露扫描**（滑窗随机划分、重叠窗口、预处理器/特征选择先于划分、测试集参与训练、分组列未用、时间序列打乱、测试集二次切分、循环调参、外部文件数据随机划分、random_state），输出 `file:line` + 代码片段 + 原因 + 修复，归档到 `leakage_scans`。需要本机 Python 3.8+。
+   - `research_audit_paper`：基于结构化枚举与布尔值执行确定性审计，强制提取物理工况、数据划分、跨工况验证、统计显著性与代码一致性；所有发现均输出 `findings` 并引用可复核证据，评分明确标为启发式。有代码时先扫代码，再把结果作为 `evidence` 传入，审计不再只凭模型自述。
 3. **跨学科底层数学骨架迁移**
    - `research_cross_analogy`：打通机械震颤（非线性动力学/分岔）、无损检测 AI（逆问题/稀疏弱信号）与数字生命（复杂系统/自组织涌现）之间的结构类比与检索词生成；无关键词命中时返回 `status="no_match"` 与空 `matchedBridges`，不再默认铺开全部骨架。
 4. **本地实验追踪、私有阴性结果库与假设演化树**
@@ -41,7 +82,7 @@ cd dsh-research-forge && npm ci && npm test
    - `research_lab_query`：跨实验、失败库、论文审计、假设与类比记录检索。
    - `research_hypothesis_upsert`：追踪假设演化状态（`proposed` → `testing` → `supported` / `refuted` / `pivoted`）。
 
-### 15 个工具清单
+### 16 个工具清单
 
 | 工具 | 用途 |
 | --- | --- |
@@ -49,6 +90,7 @@ cd dsh-research-forge && npm ci && npm test
 | `research_goal_review` | 执行严格内部盲评并绑定交付物哈希 |
 | `research_goal_status` | 查询、里程碑、暂停、恢复与结项 |
 | `research_goal_usage` | 累加 token/cost 并返回剩余预算 |
+| `research_leakage_scan` | **AST 级确定性数据泄露扫描**（file:line + 片段 + 修复） |
 | `research_audit_paper` | 论文防灌水、数据泄露与可复现性审计 |
 | `research_cross_analogy` | 跨学科数学骨架迁移与检索词生成 |
 | `research_lab_log` | 记录实验、阴性结果、Git 与产物溯源 |
@@ -60,6 +102,40 @@ cd dsh-research-forge && npm ci && npm test
 | `research_project_status` | 查看项目总览或精简 briefing |
 | `research_project_next` | 列出、选择或完成下一步行动卡 |
 | `research_project_resume` | “继续项目”时恢复 briefing 与 top 3 行动卡 |
+
+## 确定性泄露扫描（`research_leakage_scan`）
+
+**参数**
+
+| 参数 | 必填 | 说明 |
+| --- | --- | --- |
+| `targets` | 是 | 文件或目录数组，相对当前工作目录；目录递归扫描 `.py`，自动跳过 `.git`、`node_modules`、`venv`、`__pycache__` 等 |
+| `maxFiles` | 否 | 最多扫描的文件数，1–2000，默认 300 |
+| `includePassed` | 否 | 是否列出"已通过的防护检查"，默认 `true` |
+
+路径必须在当前工作目录内（含符号链接解析后），单个文件上限 1 MB，整体超时 120 s；找不到 Python 3 时给出可操作错误，可设 `RESEARCH_FORGE_PYTHON` 指定解释器。
+
+**规则（全部为确定性 AST 规则，`detector: "ast-python"`）**
+
+| 级别 | 规则 | 抓什么 |
+| --- | --- | --- |
+| 🔴 critical | `WINDOW_SPLIT_WITHOUT_GROUPS` | 文件里有滑窗/切片/patch 调用，却用 `train_test_split` / `KFold` 等非分组划分 |
+| 🔴 critical | `OVERLAPPING_WINDOWS_RANDOM_SPLIT` | 常量 `stride < window`，算出相邻窗口重叠比例 |
+| 🔴 critical | `PREPROCESS_FIT_BEFORE_SPLIT` | Scaler / PCA / SMOTE / Imputer 在划分前 `fit`/`fit_transform`（含 `X = scaler.fit_transform(X)` 原地覆盖；Pipeline 内不报；对标签做 OneHot 不报） |
+| 🔴 critical | `FEATURE_SELECTION_BEFORE_SPLIT` | SelectKBest / RFE 等在划分或 CV 之前执行 |
+| 🔴 critical | `TEST_SET_USED_IN_TRAINING` | `*_test` 变量传入 `fit` / `train` / `fit_resample` |
+| 🟠 high | `GROUP_KEY_PRESENT_BUT_UNGROUPED_SPLIT` | 代码里出现 `bearing_id` / `subject` / `unit` 等分组列，划分却没用 `groups=` |
+| 🟠 high | `SHUFFLED_TIME_SERIES_SPLIT` | `.sample()` / `shuffle=True` 作用在带时间列的数据上再划分 |
+| 🟠 high | `TEST_SET_RESPLIT_OR_ALIAS` | 从 `X_test` 二次切验证集，或 `X_val = X_test` |
+| 🟡 medium | `TUNING_ON_TEST` | 循环体内反复对测试集算指标 |
+| 🟡 medium | `OPAQUE_DATA_RANDOM_SPLIT` | 样本整体从 `.npy/.mat/.csv` 读入后直接随机划分，代码里看不到分组/滑窗逻辑——如实标注"无法判定"，要求回看数据生成脚本 |
+| 🔵 low | `NO_RANDOM_STATE` | 划分未固定 `random_state` |
+
+**已通过的防护**（✅ 列表）：按组划分（`groups=` / `GroupKFold` / `GroupShuffleSplit`）、`TimeSeriesSplit`、预处理放入 `Pipeline`、`stride ≥ window`、固定 `random_state`。
+
+**实现方式**：`lib/python/ast_dump.py`（仅标准库）把源码转成带行号的 AST JSON；所有规则在 `lib/core/leakage-rules.js` 中实现并可单独测试；Node 侧负责路径校验、Python 定位、超时与落盘。记录写入 `<cwd>/.research-forge/leakage_scans/<id>.json|.md`，并同步到项目时间线（事件类型 `leakage-scan`）。
+
+**边界**：静态分析看结构不看语义——数据经 pickle/数据库/远程加载、或窗口在别的仓库里切好，AST 到此为止，这类情况以 `OPAQUE_DATA_RANDOM_SPLIT` 如实提示而不是猜一个结论。
 
 ## 项目级持久化工作流
 
@@ -105,6 +181,7 @@ cd dsh-research-forge && npm ci && npm test
 
 - **宿主验收范围**：当前项目体验通过 mock DSH 宿主边界完成端到端验收，覆盖工具注册、动态上下文、恢复注入与 pre-step 指令；真实 DSH UI 的上下文呈现、恢复入口和交互样式尚未验证。
 - **读取规模**：项目快照当前同步读取 `goals`、`experiments`、`audits`、`hypotheses`、`analogies` 五个集合的全部 JSON 记录后再排序、筛选与截断。记录量极大时需要后续引入索引、缓存或分页读取，避免每次上下文组装都全量扫描。
+- **泄露扫描的判定边界**：规则基于 AST 结构，覆盖 sklearn / numpy 常见写法与 `train_test_split`、`KFold`、`cross_val_score`、torch `random_split` 等入口；自定义封装的划分函数（如自写 `split_dataset()`）内部若再调用这些入口仍可命中，但纯手写索引切片的划分不会被识别。`OPAQUE_DATA_RANDOM_SPLIT` 是"无法判定"而非"有问题"，需要人工回看数据生成脚本。
 
 ## 实验记录与产物溯源字段
 
@@ -228,6 +305,10 @@ console.log(dataDir, typeof goalEngine.checkGoalBudget, typeof projectEngine.col
 
 - **持久化盲评写论文**：
   > 启动持久化科研目标：基于当前目录的实验数据写出《射线焊缝微小裂纹识别》论文初稿到 `draft.md`，要求内部盲评 >= 80 分且零硬伤，未达标前不要停下问我意见。
+- **先扫代码再审稿**：
+  > 用 `research_leakage_scan` 扫一下 `src/` 和 `scripts/`，看看这套轴承诊断代码有没有滑窗泄露和测试集调参，再把结果当证据去 `research_audit_paper`。
+- **复现他人工作前**：
+  > 这个仓库我准备复现，先用 `research_leakage_scan` 扫一遍 `.`，指标虚高的话先别信。
 - **论文防灌水审计**：
   > 用 `research_audit_paper` 审计这篇轴承故障诊断论文，重点查有没有滑窗数据泄露和跨转速验证。
 - **跨学科找创新点**：
