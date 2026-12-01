@@ -72,6 +72,7 @@ cd dsh-research-forge && npm ci && npm test
    - `research_goal_usage`：累加当前活跃目标的 token/cost 用量并返回剩余预算；仅 `active` 目标可用，用量必须为非负有限数。
    - **自动续跑守卫**：在目标达标前，只要智能体试图结束回合或中途停下问意见，插件会在 `agent/turn-stopping` 阶段自动通过 `agent.steer()` 注入下一轮修订指令，持续推进直至达标（随时支持用户在界面点击 Stop 手动中止）。
    - **预算与失败保护**：自动续跑不是无限循环。迭代、时长、token 或 cost 预算耗尽后，目标会进入 `max_iterations_reached` 或带具体原因的 `paused`；连续 `steer` 失败达到阈值也会触发熔断暂停，失败调用不会消耗续跑轮次。
+   - **与 DSH 内置 `create_goal` 的桥接**：模型若调用了内置目标而不是 `research_goal_start`，插件会在 `agent/turn-stopping` 时通过宿主 `goals` 服务读取该原生目标（`phase === "active"`），自动镜像为持久化科研目标（`source: "dsh-native-goal"`，记录 `nativeGoal.id/revision`），随后盲评门禁、预算熔断与项目时间线照常生效并接管续跑；同一原生目标只镜像一次，宿主没有 `dsh-goal` 服务时桥接静默禁用。
 2. **工科 AI 论文防灌水与数据泄露审计（稿子 + 代码两层）**
    - `research_leakage_scan`：对工作目录内的 Python 代码做 **AST 级确定性泄露扫描**（滑窗随机划分、重叠窗口、预处理器/特征选择先于划分、测试集参与训练、分组列未用、时间序列打乱、测试集二次切分、循环调参、外部文件数据随机划分、random_state），输出 `file:line` + 代码片段 + 原因 + 修复，归档到 `leakage_scans`。需要本机 Python 3.8+。
    - `research_audit_paper`：基于结构化枚举与布尔值执行确定性审计，强制提取物理工况、数据划分、跨工况验证、统计显著性与代码一致性；所有发现均输出 `findings` 并引用可复核证据，评分明确标为启发式。有代码时先扫代码，再把结果作为 `evidence` 传入，审计不再只凭模型自述。
